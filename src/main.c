@@ -528,8 +528,9 @@ static void click(byte down) {
     word x = MENU_LEFT + menu * MENU_WIDTH;
     if (!down)
       return;
-    if (mx >= x && mx < x + 68 && my >= 12) {
-      byte n = menu_start[menu] + (my - 12) / 12;
+    word y = editor_ui.layout->header.y + editor_ui.layout->header.h + 1;
+    if (mx >= x && mx < x + 68 && my >= y) {
+      byte n = menu_start[menu] + (my - y) / ZUI_MENU_ROW_HEIGHT;
       if (n < menu_start[menu + 1]) {
         run(actions[n]);
         return;

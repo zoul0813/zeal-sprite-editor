@@ -234,7 +234,8 @@ void format_controls(void) {
   number(89, 84, candidate, GOLD, PANEL);
 }
 void path_field(byte i) {
-  zui_rect r = {36,63 + 36 * i,248,13};
+  const zui_rect *modal = &editor_ui.layout->modal;
+  zui_rect r = {modal->x + 12, modal->y + 40 + 36 * i, modal->w - 24, 13};
   zui_field(&editor_ui, r, i ? pal : path, 39, i == field);
 }
 void color_controls(void) {
@@ -262,9 +263,9 @@ static void dialog(void) {
     label(40, 134, "ARROWS ADJUST    ENTER APPLY", WHITE, PANEL);
   } else if (mode == PATH_INPUT) {
     for (byte i = 0; i < 2; i++) {
-      byte y = 51 + 36 * i;
-      label(36, y, i ? "ZTP  (BLANK FOR AUTO)" : "ZTS  (INCLUDE EXTENSION)",
-            i == field ? GOLD : WHITE, PANEL);
+      const zui_rect *modal = &editor_ui.layout->modal;
+      zui_field_title(&editor_ui, modal->x + 12, modal->y + 28 + 36 * i,
+        i ? "ZTP  (BLANK FOR AUTO)" : "ZTS  (INCLUDE EXTENSION)", i == field);
       path_field(i);
     }
     label(36, 129, "TAB FIELD   CTRL-U CLEAR   ENTER OK", MINT, PANEL);
@@ -320,9 +321,12 @@ void paint(byte changes) {
       status();
   }
   if (mode == MENU) {
-    word x = MENU_LEFT + menu * MENU_WIDTH;
-    for (byte i = menu_start[menu]; i < menu_start[menu + 1]; i++)
-      button(x, 12 + 12 * (i - menu_start[menu]), 68, names[actions[i]], i == choice);
+    zui_rect r;
+    zui_menu_rect(&editor_ui, &r, MENU_LEFT + menu * MENU_WIDTH, 68, 0, 1);
+    /* Sprite intentionally allows the last menu to clip at the right edge. */
+    r.x = MENU_LEFT + menu * MENU_WIDTH;
+    for (byte i = menu_start[menu]; i < menu_start[menu + 1]; i++, r.y += ZUI_MENU_ROW_HEIGHT)
+      zui_menu_row(&editor_ui, r, names[actions[i]], 0, 0, i == choice);
   } else if (mode != EDIT)
     dialog();
 }
