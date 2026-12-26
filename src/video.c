@@ -1,4 +1,5 @@
 #include "zse.h"
+#include "zeal_ui_suite.h"
 #include <zos_video.h>
 #include <zvb_hardware.h>
 #include <zvb_gfx.h>
@@ -32,6 +33,21 @@ void span(word x, byte y, byte *data, word w, byte store) {
   }
   transfer(page, offset, data, w, store);
 }
+void cursor_transfer(void *target, word x, word y, byte w, byte h, byte *data, byte store) {
+  word a = address(x, y);
+  (void)target;
+  while (h--) {
+    word offset = a & 16383;
+    byte page = BITMAP + (a >> 14);
+    if (offset > 16384u - w) {
+      byte first = 16384u - offset;
+      transfer(page, offset, data, first, store);
+      transfer(page + 1, 0, data + first, w - first, store);
+    } else transfer(page, offset, data, w, store);
+    data += 8;
+    a += 320;
+  }
+}
 void box(word x, byte y, word w, byte h, byte color) {
   word a = address(x, y);
   while (h--) {
@@ -50,7 +66,6 @@ void box(word x, byte y, word w, byte h, byte color) {
     a += 320;
   }
 }
-static const word theme[] = {0x10c5, 0x21a9, 0x42ae, 0xef9e, 0x46f7, 0xfe67};
 byte display[256];
 void palette(byte exact) {
   word i;
@@ -59,7 +74,8 @@ void palette(byte exact) {
   transfer(VIDEO, VID_MEM_PALETTE_OFFSET, rgb, 512, 1);
   if (exact)
     return;
-  transfer(VIDEO, VID_MEM_PALETTE_OFFSET + BG * 2, (void *)theme, sizeof(theme), 1);
+  transfer(VIDEO, VID_MEM_PALETTE_OFFSET + BG * 2, (void *)zui_suite_theme.rgb565,
+           sizeof(zui_suite_theme.rgb565), 1);
   // Only remap artwork under the six UI colors, never change document indices.
   for (i = BG; i < 256; i++) {
     if (i >= colors) {
@@ -83,7 +99,30 @@ void preview_color(word value) {
   // zero can show the precise draft color even for a full palette.
   transfer(VIDEO, VID_MEM_PALETTE_OFFSET, &value, 2, 1);
 }
-void init_memory(void) { os = read_page; }
+zui editor_ui;
+static byte ui_row[320];
+static void ui_fill(void *target, word x, word y, word w, word h, byte color) {
+  (void)target;
+  box(x, y, w, h, color);
+}
+static void ui_write(void *target, word x, word y, const byte *data, word w) {
+  (void)target;
+  span(x, y, (byte *)data, w, 1);
+}
+static void ui_frame(void *target, word x, word y, word w, word h, byte color) {
+  (void)target;
+  box(x, y, w, 1, color);
+  if (h < 2) return;
+  box(x, y + h - 1, w, 1, color);
+  if (h < 3) return;
+  box(x, y + 1, 1, h - 2, color);
+  if (w > 1) box(x + w - 1, y + 1, 1, h - 2, color);
+}
+static const zui_renderer ui_renderer = {ui_fill, ui_write, ui_frame};
+void init_memory(void) {
+  os = read_page;
+  zui_init(&editor_ui, &zui_suite_theme, &ui_renderer, 0, 320, 200, ui_row, sizeof(ui_row));
+}
 void begin_video(void) {
   byte border = BG;
 
@@ -99,129 +138,9 @@ void end_video(void) {
   transfer(VIDEO, VID_MEM_PALETTE_OFFSET, original, 512, 1);
   ioctl(DEV_STDOUT, CMD_RESET_SCREEN, 0);
 }
-// Five columns per glyph, bit zero at the top. Lower case folds for labels.
-static const byte font[][5] = {{0},
-                               {0, 0, 95},
-                               {3, 0, 3},
-                               {20, 127, 20, 127, 20},
-                               {36, 42, 127, 42, 18},
-                               {99, 19, 8, 100, 99},
-                               {54, 73, 85, 34, 80},
-                               {0, 3},
-                               {0, 28, 34, 65},
-                               {0, 65, 34, 28},
-                               {20, 8, 62, 8, 20},
-                               {8, 8, 62, 8, 8},
-                               {0, 80, 48},
-                               {8, 8, 8, 8, 8},
-                               {0, 96, 96},
-                               {64, 32, 16, 8, 4},
-                               {62, 81, 73, 69, 62},
-                               {0, 66, 127, 64},
-                               {98, 81, 73, 73, 70},
-                               {34, 65, 73, 73, 54},
-                               {24, 20, 18, 127, 16},
-                               {39, 69, 69, 69, 57},
-                               {62, 73, 73, 73, 50},
-                               {1, 113, 9, 5, 3},
-                               {54, 73, 73, 73, 54},
-                               {38, 73, 73, 73, 62},
-                               {0, 54, 54},
-                               {0, 86, 54},
-                               {8, 20, 34, 65},
-                               {20, 20, 20, 20, 20},
-                               {65, 34, 20, 8},
-                               {2, 1, 81, 9, 6},
-                               {62, 65, 93, 85, 30},
-                               {126, 9, 9, 9, 126},
-                               {127, 73, 73, 73, 54},
-                               {62, 65, 65, 65, 34},
-                               {127, 65, 65, 34, 28},
-                               {127, 73, 73, 73, 65},
-                               {127, 9, 9, 9, 1},
-                               {62, 65, 73, 73, 122},
-                               {127, 8, 8, 8, 127},
-                               {0, 65, 127, 65},
-                               {32, 64, 65, 63, 1},
-                               {127, 8, 20, 34, 65},
-                               {127, 64, 64, 64, 64},
-                               {127, 2, 12, 2, 127},
-                               {127, 4, 8, 16, 127},
-                               {62, 65, 65, 65, 62},
-                               {127, 9, 9, 9, 6},
-                               {62, 65, 81, 33, 94},
-                               {127, 9, 25, 41, 70},
-                               {38, 73, 73, 73, 50},
-                               {1, 1, 127, 1, 1},
-                               {63, 64, 64, 64, 63},
-                               {31, 32, 64, 32, 31},
-                               {127, 32, 24, 32, 127},
-                               {99, 20, 8, 20, 99},
-                               {7, 8, 112, 8, 7},
-                               {97, 81, 73, 69, 67},
-                               {0, 127, 65, 65},
-                               {4, 8, 16, 32, 64},
-                               {0, 65, 65, 127},
-                               {4, 2, 1, 2, 4},
-                               {64, 64, 64, 64, 64},
-                               {0, 1, 2, 4},
-                               {32, 84, 84, 84, 120},
-                               {127, 72, 68, 68, 56},
-                               {56, 68, 68, 68, 32},
-                               {56, 68, 68, 72, 127},
-                               {56, 84, 84, 84, 24},
-                               {8, 126, 9, 1, 2},
-                               {12, 82, 82, 82, 62},
-                               {127, 8, 4, 4, 120},
-                               {0, 68, 125, 64},
-                               {32, 64, 68, 61},
-                               {127, 16, 40, 68},
-                               {0, 65, 127, 64},
-                               {124, 4, 24, 4, 120},
-                               {124, 8, 4, 4, 120},
-                               {56, 68, 68, 68, 56},
-                               {124, 20, 20, 20, 8},
-                               {8, 20, 20, 24, 124},
-                               {124, 8, 4, 4, 8},
-                               {72, 84, 84, 84, 32},
-                               {4, 63, 68, 64, 32},
-                               {60, 64, 64, 32, 124},
-                               {28, 32, 64, 32, 28},
-                               {60, 64, 48, 64, 60},
-                               {68, 40, 16, 40, 68},
-                               {12, 80, 80, 80, 60},
-                               {68, 100, 84, 76, 68}};
 void label(word x, byte y, const char *s, byte ink, byte paper) {
-  static byte row[320];
-  byte bit, c;
-  word n;
-  const char *p;
-  const byte *glyph;
-  for (bit = 1; bit < 128; bit <<= 1) {
-    n = 0;
-    p = s;
-    while (*p && x + n + 6 <= 320) {
-      c = *p++;
-      if (c < 32 || c > 122)
-        c = '?';
-      glyph = font[c - 32];
-      row[n++] = (glyph[0] & bit) ? ink : paper;
-      row[n++] = (glyph[1] & bit) ? ink : paper;
-      row[n++] = (glyph[2] & bit) ? ink : paper;
-      row[n++] = (glyph[3] & bit) ? ink : paper;
-      row[n++] = (glyph[4] & bit) ? ink : paper;
-      row[n++] = paper;
-    }
-    if (n)
-      span(x, y++, row, n, 1);
-  }
+  zui_label(&editor_ui, x, y, s, ink, paper);
 }
 void number(word x, byte y, word n, byte ink, byte paper) {
-  char s[4];
-  s[3] = 0;
-  for (byte i = 3; i;) {
-    s[--i] = '0' + n % 10;
-    n /= 10;
-  }
-  label(x, y, s, ink, paper);
+  zui_decimal3(&editor_ui, x, y, n, ink, paper);
 }

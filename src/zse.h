@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include "zeal_ui.h"
+extern zui editor_ui;
 #include <string.h>
 #include <zos_sys.h>
 #include <zos_vfs.h>
@@ -63,6 +65,7 @@ extern char path[PATH_MAX], pal[PATH_MAX];
 extern const byte menu_start[], actions[];
 enum { CELLS = 1, TOOLS = 2, SWATCH = 4, STRIP = 8, STATUS = 16, MOVE = 32, FULL = 255 };
 void paint(byte changes);
+void cursor_transfer(void *, word x, word y, byte w, byte h, byte *data, byte store);
 void pointer(word x, byte y, byte show);
 
 void highlight(byte before);

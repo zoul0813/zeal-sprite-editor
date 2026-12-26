@@ -584,8 +584,9 @@ static void click(byte down) {
     }
     return;
   }
-  if (mx >= 24 && mx < 184 && my >= 12 && my < 172) {
-    byte p = (my - 12) / 10 * 16 + (mx - 24) / 10;
+  const zui_layout *layout = editor_ui.layout;
+  if (zui_hit(layout->canvas, mx, my)) {
+    byte p = (my - layout->canvas.y) / 10 * 16 + (mx - layout->canvas.x) / 10;
     if (down || stroke) {
       if (!down && p == pos)
         return;
@@ -604,7 +605,7 @@ static void click(byte down) {
     menu_at((mx - MENU_LEFT) / MENU_WIDTH);
     return;
   }
-  if (my >= 172 && my < 192) {
+  if (zui_hit(layout->strip, mx, my)) {
     if (mx < 20 || mx >= 300)
       key(mx < 20 ? KB_PG_UP : KB_PG_DOWN);
     else {
@@ -616,7 +617,7 @@ static void click(byte down) {
     }
     return;
   }
-  if (my >= 192) {
+  if (zui_hit(layout->status, mx, my)) {
     if (mx >= 274)
       run(GUIDE);
     return;

@@ -11,16 +11,12 @@ const byte actions[] = {
     GRID,        PEN,       ERASE,       FILL,      PICK,       LINE,   RECT,  FLIPX, FLIPY, ROTATE,
     INSERT_TILE, DUPLICATE, REMOVE_TILE, MOVE_LEFT, MOVE_RIGHT, BROWSE, COLOR, VIEW,  GUIDE};
 static void frame(word x, byte y, word w, byte h, byte c) {
-  box(x, y, w, 1, c);
-  box(x, y + h - 1, w, 1, c);
-  box(x, y, 1, h, c);
-  box(x + w - 1, y, 1, h, c);
+  zui_rect r = {x,y,w,h};
+  zui_frame(&editor_ui, r, c);
 }
 static void button(word x, byte y, word w, const char *text, byte active) {
-  byte bg = active ? MINT : EDGE;
-  box(x, y, w, 12, bg);
-  box(x, y, w, 1, active ? WHITE : PANEL);
-  label(x + 3, y + 3, text, active ? BG : WHITE, bg);
+  zui_rect r = {x,y,w,12};
+  zui_button(&editor_ui, r, text, active);
 }
 static byte thumb[256];
 static byte index_of(byte v) { return depth == 4 ? (bank << 4) | v : v; }
@@ -90,20 +86,10 @@ static void tools(void) {
   }
 }
 static void swatch(byte i) {
-  byte size = depth == 4 ? 15 : 7;
-  word x = depth == 4 ? 192 + 16 * (i & 7) : 188 + 8 * (i & 15);
-  byte y = depth == 4 ? 86 + 17 * (i >> 3) : 64 + 6 * (i >> 4);
-  byte h = depth == 4 ? 15 : 5;
-
-  box(x, y, size, h, i ? display[index_of(i)] : EDGE);
-  if (!i) {
-    box(x, y, size >> 1, h >> 1, PANEL);
-    box(x + (size >> 1), y + (h >> 1), size - (size >> 1), h - (h >> 1), PANEL);
-  }
-  if (i == ink) {
-    frame(x, y, size, h, focus ? GOLD : WHITE);
-    frame(x + 1, y + 1, size - 2, h - 2, BG);
-  }
+  zui_rect r = {depth == 4 ? 192 + 16 * (i & 7) : 188 + 8 * (i & 15),
+                depth == 4 ? 86 + 17 * (i >> 3) : 64 + 6 * (i >> 4),
+                depth == 4 ? 15 : 7, depth == 4 ? 15 : 5};
+  zui_swatch(&editor_ui, r, display[index_of(i)], !i, i == ink ? 1 + focus : 0);
 }
 static void ink_info(void) {
   byte missing = index_of(ink) >= colors;
@@ -142,13 +128,15 @@ static void swatches(void) {
 }
 static void strip(void) {
   word start = STRIP_START;
-  box(0, 172, 320, 20, BG);
+  zui_fill(&editor_ui, editor_ui.layout->strip, BG);
   button(1, 176, 16, "<", 0);
   button(303, 176, 16, ">", 0);
   for (byte i = 0; i < STRIP_SIZE && i + start < count; i++) {
     word x = 22 + i * 20;
-    if (start + i == tile)
-      frame(x - 2, 172, 20, 20, MINT);
+    if (start + i == tile) {
+      zui_rect r = {x - 2,172,20,20};
+      zui_selection(&editor_ui, r, 1);
+    }
     thumbnail(start + i, x, 174);
   }
   if (count <= start + STRIP_SIZE && count < tile_limit(depth))
@@ -162,7 +150,7 @@ static void status(void) {
       s = p + 1;
   strncpy(shortname, *s ? s : "UNTITLED", 13);
   shortname[13] = 0;
-  box(0, 192, 320, 8, PANEL);
+  zui_status(&editor_ui);
   label(2, 193, shortname, WHITE, PANEL);
   if (dirty)
     label(82, 193, "*", GOLD, PANEL);
@@ -178,10 +166,8 @@ static void status(void) {
 }
 static void workspace(void) {
   box(0, 0, 320, 200, BG);
-  box(0, 0, 320, 11, PANEL);
+  zui_heading(&editor_ui, editor_ui.layout->header, MENU_LEFT, 2, MENU_WIDTH, menus, MENU_COUNT);
   label(4, 2, "ZSE", MINT, PANEL);
-  for (byte i = 0; i < MENU_COUNT; i++)
-    label(MENU_LEFT + i * MENU_WIDTH, 2, menus[i], WHITE, PANEL);
   label(282, 2, depth == 4 ? "4 BPP" : "8 BPP", GOLD, PANEL);
   box(184, 12, 136, 52, PANEL);
   label(204, 17, "1X", MINT, PANEL);
@@ -206,8 +192,10 @@ static void browser(void) {
   for (byte i = 0; i < 128 && i + start < count; i++) {
     word x = 2 + 20 * (i & 15);
     byte y = 20 + 20 * (i >> 4);
-    if (start + i == browse)
-      frame(x - 2, y - 2, 20, 20, MINT);
+    if (start + i == browse) {
+      zui_rect r = {x - 2,y - 2,20,20};
+      zui_selection(&editor_ui, r, 1);
+    }
     thumbnail(start + i, x, y);
   }
   label(6, 186, "ARROWS  PGUP/DN   ENTER SELECT   ESC BACK", WHITE, BG);
@@ -246,13 +234,8 @@ void format_controls(void) {
   number(89, 84, candidate, GOLD, PANEL);
 }
 void path_field(byte i) {
-  const char *s = i ? pal : path;
-  word len = strlen(s);
-  byte y = 51 + 36 * i;
-  box(36, y + 12, 248, 13, BG);
-  label(39, y + 15, len > 39 ? s + len - 39 : s, WHITE, BG);
-  if (i == field)
-    box(39 + (len > 39 ? 39 : len) * 6, y + 15, 1, 7, MINT);
+  zui_rect r = {36,63 + 36 * i,248,13};
+  zui_field(&editor_ui, r, i ? pal : path, 39, i == field);
 }
 void color_controls(void) {
   preview_color(draft);
@@ -263,18 +246,14 @@ void color_controls(void) {
     byte v = i == 0 ? draft >> 11 : i == 1 ? (draft >> 5) & 63 : draft & 31;
     byte y = 56 + i * 28;
     label(40, y, channels[i], i == channel ? GOLD : WHITE, PANEL);
-    box(64, y, 192, 8, BG);
-    box(64, y, 1 + v * (i == 1 ? 3 : 6), 8, i == channel ? GOLD : MINT);
+    zui_rect bar = {64,y,192,8};
+    zui_meter(&editor_ui, bar, 1 + v * (i == 1 ? 3 : 6), i == channel);
     number(264, y, v, WHITE, PANEL);
   }
 }
 static void dialog(void) {
-  box(26, 25, 272, 154, BG);
-  box(24, 23, 272, 154, PANEL);
-  frame(24, 23, 272, 154, MINT);
-  label(35, 32,
-        mode == HELP ? "KEYS" : mode == RGB ? "RGB565" : mode == NOTICE ? "ZSE" : names[action],
-        MINT, PANEL);
+  zui_dialog(&editor_ui, editor_ui.layout->modal,
+      mode == HELP ? "KEYS" : mode == RGB ? "RGB565" : mode == NOTICE ? "ZSE" : names[action]);
   if (mode == HELP) {
     for (byte i = 0; i < sizeof(help) / sizeof(help[0]); i++)
       label(35, 44 + i * 9, help[i], WHITE, PANEL);
@@ -348,16 +327,6 @@ void paint(byte changes) {
     dialog();
 }
 void pointer(word x, byte y, byte show) {
-  static byte under[8][8];
-  byte row[8], w = x > 312 ? 320 - x : 8;
-  for (byte j = 0; j < 8 && y + j < 200; j++) {
-    if (show) {
-      span(x, y + j, under[j], w, 0);
-      memcpy(row, under[j], w);
-      for (byte i = 0; i < w && i <= j; i++)
-        row[i] = (!i || i == j || j == 7) ? BG : WHITE;
-      span(x, y + j, row, w, 1);
-    } else
-      span(x, y + j, under[j], w, 1);
-  }
+  static byte backing[64];
+  zui_pointer8(&editor_ui, x, y, show, backing, cursor_transfer);
 }

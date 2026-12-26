@@ -72,3 +72,19 @@ python3 tests/check.py
 The binary and linker map are in `bin/`. Tests require Python 3, zeal-headless and a compatible ZealOS ROM with HostFS and autoexec support. Set ZSE_ROM to override ~/.zeal8bit/roms/default.img and ZSE_EMULATOR to override zeal-headless. Tests use temporary copies, a disposable EEPROM and isolated HostFS. Mouse tests substitute a file of ZealOS packets for the device name in a disposable binary copy.
 
 On the 10 MHz emulator, a sample cursor move took 185,432 cycles and a pencil mark took 107,480 cycles from key injection to the next input poll. Full workspace redraws take around a second. These are emulator measurements. For board verification, open the sample on a ZVB 1.0.0 machine, test keyboard and mouse strokes, save a copy to writable storage, reopen it, and verify the shell display and keyboard after quitting. Also check read-only media, a full disk and low RAM before relying on original assets.
+
+### Shared Zeal UI build (LAB-84)
+
+`UI-PIN` names the exact `retro-lab/zeal-ui-lib` revision. Export that revision
+into a fresh `zui/` subdirectory before running stock `zde --no-tty cmake`:
+
+```sh
+mkdir zui
+git -C /path/to/zeal-ui-lib archive "$(cat UI-PIN)" | tar -xf - -C zui
+chmod -R g+rX zui
+zde --no-tty cmake
+```
+
+There is no build-time fetch. This editor explicitly links the optional
+`zeal_ui_suite.lib` preset alongside `zeal_ui.lib`. UI palette indices and
+bitmap display are separate from the serialized document and its palette.
