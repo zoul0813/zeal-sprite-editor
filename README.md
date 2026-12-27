@@ -83,9 +83,8 @@ zde --no-tty deps install zui
 zde --no-tty cmake
 ```
 
-`UI-PIN` names the exact SDK source revision used for this review. Use a
-catalog with that pin; for the unpublished LAN entry see the
-[review catalog setup](https://tmaster.local:13443/retro-lab/zeal-ui-lib/src/branch/feature/LAB-84-shared-editor-ui/docs/suite-build.md#software-collection-setup).
+`UI-PIN` names the exact SDK source revision. Use a catalog with that pin.
+See the [Software Collection setup](https://tmaster.local:13443/retro-lab/zeal-ui-lib/src/docs/suite-build.md#software-collection-setup).
 ZDE sets `ZUI_PATH`; no manual path configuration is needed.
 
 The editor discovers `ZUI::Core` and `ZUI::SuiteTheme` through CMake.
