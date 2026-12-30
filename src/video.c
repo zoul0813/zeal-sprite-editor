@@ -8,6 +8,7 @@ static __sfr __at(0xf0) page0;
 static byte os;
 static word original[256];
 static gfx_context gfx;
+static zui_rect clip;
 #define BITMAP (VID_MEM_TILESET_ADDR >> 14)
 #define VIDEO (VID_MEM_PHYS_ADDR_START >> 14)
 // Page zero normally contains the kernel. Never call an OS routine while mapped.
@@ -22,9 +23,49 @@ void transfer(byte page, word offset, void *buf, word length, byte store) {
   __asm__("ei");
 }
 static word address(word x, byte y) { return (word)y * 320 + x; }
+void video_clip(const zui_rect *area) {
+  if (area)
+    clip = *area;
+  else
+    clip.w = 0;
+}
+byte video_crop(zui_rect *area) {
+  int16_t right, bottom, clip_right, clip_bottom;
+  if (!clip.w)
+    return area->w && area->h;
+  right = area->x + area->w;
+  bottom = area->y + area->h;
+  clip_right = clip.x + clip.w;
+  clip_bottom = clip.y + clip.h;
+  if (area->x < clip.x)
+    area->x = clip.x;
+  if (area->y < clip.y)
+    area->y = clip.y;
+  if (right > clip_right)
+    right = clip_right;
+  if (bottom > clip_bottom)
+    bottom = clip_bottom;
+  if (right <= area->x || bottom <= area->y)
+    return 0;
+  area->w = right - area->x;
+  area->h = bottom - area->y;
+  return 1;
+}
 void span(word x, byte y, byte *data, word w, byte store) {
-  word a = address(x, y), offset = a & 16383, first = 16384 - offset;
-  byte page = BITMAP + (a >> 14);
+  word a, offset, first;
+  byte page;
+  if (clip.w && store) {
+    zui_rect row = {x, y, w, 1};
+    if (!video_crop(&row))
+      return;
+    data += (word)row.x - x;
+    x = row.x;
+    w = row.w;
+  }
+  a = address(x, y);
+  offset = a & 16383;
+  first = 16384 - offset;
+  page = BITMAP + (a >> 14);
   if (w > first) {
     transfer(page++, offset, data, first, store);
     offset = 0;
@@ -49,7 +90,17 @@ void cursor_transfer(void *target, word x, word y, byte w, byte h, byte *data, b
   }
 }
 void box(word x, byte y, word w, byte h, byte color) {
-  word a = address(x, y);
+  word a;
+  if (clip.w) {
+    zui_rect area = {x, y, w, h};
+    if (!video_crop(&area))
+      return;
+    x = area.x;
+    y = area.y;
+    w = area.w;
+    h = area.h;
+  }
+  a = address(x, y);
   while (h--) {
     word offset = a & 16383, first = 16384 - offset;
     byte page = BITMAP + (a >> 14);

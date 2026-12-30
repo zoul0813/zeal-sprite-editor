@@ -81,6 +81,20 @@ def check_menus():
     session({"m.bin": reports}, [":" + READY, ("mode", 1), ":" + READY,
                                  ":" + READY, ("mode", 6)])
 
+    # The single divider pixel below the menu labels belongs to the tabs.
+    # A click there must switch to Edit even while File is already open.
+    packets = [(1, 35-160, 5-100), (0, 0, 0), (1, 85-35, 11-5), (0, 0, 0)]
+    reports = b"".join(struct.pack("<Bhh", *packet) for packet in packets)
+    out = session({"m.bin": reports}, [":" + READY, ("mode", 1), ":" + READY,
+                  ":" + READY, ("mode", 1), ":" + READY, ":" + READY,
+                  ":frame 1000000 edit.ppm"])
+    plain = session({}, [":frame 1000000 plain.ppm"])["plain.ppm"][-320*240*3:]
+    edit = out["edit.ppm"][-320*240*3:]
+    for y in range(240):
+        start = y * 960
+        assert edit[start:start+71*3] == plain[start:start+71*3]
+    assert edit != plain
+
 
 def check_tiles():
     session({}, [("allocated", 1), *shifted("DELETE"), ("mode", 9), "ESC SPACE INSERT",

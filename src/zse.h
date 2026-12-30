@@ -14,6 +14,8 @@ void begin_video(void);
 void end_video(void);
 void box(word x, byte y, word w, byte h, byte color);
 void span(word x, byte y, byte *data, word w, byte store);
+void video_clip(const zui_rect *area);
+byte video_crop(zui_rect *area);
 void label(word x, byte y, const char *s, byte ink, byte paper);
 void number(word x, byte y, word n, byte ink, byte paper);
 void palette(byte exact);

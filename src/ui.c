@@ -102,6 +102,10 @@ static void swatch(byte i) {
   zui_rect r = {depth == 4 ? 192 + 16 * (i & 7) : 188 + 8 * (i & 15),
                 depth == 4 ? 86 + 17 * (i >> 3) : 64 + 6 * (i >> 4),
                 depth == 4 ? 15 : 7, depth == 4 ? 15 : 5};
+  zui_rect visible;
+  visible = r;
+  if (!video_crop(&visible))
+    return;
   zui_swatch(&editor_ui, r, display[index_of(i)], !i, i == ink ? 1 + focus : 0);
 }
 static void ink_info(void) {
@@ -201,34 +205,59 @@ static byte overlaps(const zui_rect *area, word x, byte y, word w, byte h) {
   return x < area->x + area->w && x + w > area->x &&
       y < area->y + area->h && y + h > area->y;
 }
-static void restore_menu(const zui_rect *area) {
-  box(area->x, area->y, area->w, area->h, BG);
-  byte preview = overlaps(area, 184, 12, 136, 52);
-  if (preview)
-    previews();
-  if (overlaps(area, 0, 12, 24, 160))
-    tools();
-  if (overlaps(area, 184, 64, 136, 108))
-    swatches();
-  for (byte y = 0; y < 16; ++y) {
-    byte row[16], zoom[48];
-    if (preview) {
-      for (byte x = 0; x < 16; ++x) {
-        row[x] = paper(pixels[y * 16 + x], (x ^ y) & 1);
-        memset(zoom + 3 * x, row[x], 3);
-      }
-      span(202, 30 + y, row, sizeof(row), 1);
-      for (byte j = 0; j < 3; ++j)
-        span(246, 14 + 3 * y + j, zoom, sizeof(zoom), 1);
+static void restore_canvas(void) {
+  zui_rect area = {24, 12, 160, 160};
+  byte row[160];
+  byte left, right, bottom, y;
+  if (!video_crop(&area))
+    return;
+  left = area.x - 24;
+  right = left + area.w;
+  y = area.y - 12;
+  bottom = y + area.h;
+  while (y < bottom) {
+    byte tile_y = y / 10, end = (tile_y + 1) * 10;
+    for (byte x = left / 10; x * 10 < right; ++x) {
+      byte c = paper(pixels[tile_y * 16 + x], (x ^ tile_y) & 1);
+      memset(row + x * 10, c, 10 - grid);
+      if (grid)
+        row[x * 10 + 9] = BG;
     }
-    if (!overlaps(area, 24, 12 + 10 * y, 160, 10))
-      continue;
-    for (byte x = 0; x < 16; ++x)
-      if (overlaps(area, 24 + 10 * x, 12 + 10 * y, 10, 10))
-        box(24 + 10 * x, 12 + 10 * y, 10 - grid, 10 - grid,
-            paper(pixels[y * 16 + x], (x ^ y) & 1));
+    while (y < end && y < bottom) {
+      if (grid && y == end - 1)
+        box(area.x, 12 + y, area.w, 1, BG);
+      else
+        span(area.x, 12 + y, row + left, area.w, 1);
+      ++y;
+    }
   }
   canvas_selection();
+}
+static void restore_menu(const zui_rect *area) {
+  video_clip(area);
+  if (overlaps(area, 0, 12, 24, 160)) {
+    box(0, 12, 24, 160, BG);
+    tools();
+  }
+  restore_canvas();
+  if (overlaps(area, 184, 64, 136, 108))
+    swatches();
+  if (overlaps(area, 184, 12, 136, 52)) {
+    previews();
+    for (byte y = 0; y < 16; ++y) {
+      if (overlaps(area, 202, 30 + y, 16, 1) || overlaps(area, 246, 14 + 3 * y, 48, 3)) {
+        byte row[16], zoom[48];
+        for (byte x = 0; x < 16; ++x) {
+          row[x] = paper(pixels[y * 16 + x], (x ^ y) & 1);
+          memset(zoom + 3 * x, row[x], 3);
+        }
+        span(202, 30 + y, row, sizeof row, 1);
+        for (byte j = 0; j < 3; ++j)
+          span(246, 14 + 3 * y + j, zoom, sizeof zoom, 1);
+      }
+    }
+  }
+  video_clip(0);
 }
 static void browser(void) {
   word start = browse / 128 * 128;
