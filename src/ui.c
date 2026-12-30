@@ -283,10 +283,24 @@ void format_controls(void) {
   label(38, 84, "TILES", WHITE, PANEL);
   number(89, 84, candidate, GOLD, PANEL);
 }
-void path_field(byte i) {
-  const zui_rect *modal = &editor_ui.layout->modal;
-  zui_rect r = {modal->x + 12, modal->y + 40 + 36 * i, modal->w - 24, 13};
-  zui_field(&editor_ui, r, i ? pal : path, 39, i == field);
+static const zui_form_field path_fields[] = {
+    {ZUI_FORM_TEXT, "ZTS  (INCLUDE EXTENSION)", path, PATH_MAX, 0, 0, 0},
+    {ZUI_FORM_TEXT, "ZTP  (BLANK FOR AUTO)", pal, PATH_MAX, 0, 0, 0},
+};
+zui_form path_form;
+zui_form_state path_state;
+
+void path_form_begin(void) {
+  path_form.area = editor_ui.layout->modal;
+  path_form.title = names[action];
+  path_form.fields = path_fields;
+  path_form.count = sizeof path_fields / sizeof path_fields[0];
+  memset(&path_state, 0, sizeof path_state);
+}
+void path_form_message(const char *message) {
+  box(36, 129, 246, 7, PANEL);
+  label(36, 129, message ? message : "TAB FIELD   CTRL-U CLEAR   ENTER OK",
+        message ? GOLD : MINT, PANEL);
 }
 void color_controls(void) {
   preview_color(draft);
@@ -303,8 +317,11 @@ void color_controls(void) {
   }
 }
 static void dialog(void) {
-  zui_dialog(&editor_ui, editor_ui.layout->modal,
-      mode == HELP ? "KEYS" : mode == RGB ? "RGB565" : mode == NOTICE ? "ZSE" : names[action]);
+  if (mode == PATH_INPUT)
+    zui_form_draw(&editor_ui, &path_form, &path_state);
+  else
+    zui_dialog(&editor_ui, editor_ui.layout->modal,
+        mode == HELP ? "KEYS" : mode == RGB ? "RGB565" : mode == NOTICE ? "ZSE" : names[action]);
   if (mode == HELP) {
     for (byte i = 0; i < sizeof(help) / sizeof(help[0]); i++)
       label(35, 44 + i * 9, help[i], WHITE, PANEL);
@@ -312,13 +329,7 @@ static void dialog(void) {
     color_controls();
     label(40, 134, "ARROWS ADJUST    ENTER APPLY", WHITE, PANEL);
   } else if (mode == PATH_INPUT) {
-    for (byte i = 0; i < 2; i++) {
-      const zui_rect *modal = &editor_ui.layout->modal;
-      zui_field_title(&editor_ui, modal->x + 12, modal->y + 28 + 36 * i,
-        i ? "ZTP  (BLANK FOR AUTO)" : "ZTS  (INCLUDE EXTENSION)", i == field);
-      path_field(i);
-    }
-    label(36, 129, "TAB FIELD   CTRL-U CLEAR   ENTER OK", MINT, PANEL);
+    path_form_message(0);
   } else if (mode == FORMAT) {
     format_controls();
     if (action == NEW) {

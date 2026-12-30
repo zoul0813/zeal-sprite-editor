@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "zeal_ui.h"
+#include "zeal_ui_form.h"
 extern zui editor_ui;
 #include <string.h>
 #include <zos_sys.h>
@@ -57,7 +58,7 @@ enum {
 };
 enum { STRIP_SIZE = 13 };
 #define STRIP_START ((tile / STRIP_SIZE) * STRIP_SIZE)
-extern byte pos, ink, tool, focus, mode, grid, anchor, anchored, action, field, bits,
+extern byte pos, ink, tool, focus, mode, grid, anchor, anchored, action, bits,
     channel;
 extern word candidate, draft, browse;
 extern const char *message;
@@ -69,7 +70,10 @@ void cursor_transfer(void *, word x, word y, byte w, byte h, byte *data, byte st
 
 void highlight(byte before);
 void move_browser(word before);
-void path_field(byte i);
+extern zui_form path_form;
+extern zui_form_state path_state;
+void path_form_begin(void);
+void path_form_message(const char *message);
 void format_controls(void);
 void color_controls(void);
 void preview_color(word value);

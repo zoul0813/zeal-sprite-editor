@@ -1,13 +1,16 @@
 #include "zse.h"
 #include <zos_keyboard.h>
+#include <zvb_hardware.h>
 #include "zeal_ui_mouse.h"
-byte pos, ink = 1, tool, focus, mode, grid = 1, anchor, anchored, action, field, bits,
+byte pos, ink = 1, tool, focus, mode, grid = 1, anchor, anchored, action, bits,
           channel;
 word candidate, draft, browse;
 const char *message;
 char path[PATH_MAX], pal[PATH_MAX];
 static byte running = 1, shift, ctrl, stroke, held, prevpos, confirm_save;
 static zui_mouse mouse;
+static byte path_dirty, path_painted, path_submit, caps_lock, caps_down;
+static byte path_warning;
 #define mx mouse.x
 #define my mouse.y
 #define buttons mouse.buttons
@@ -46,13 +49,14 @@ static void start_file(void) {
     return;
   }
   bits = depth;
-  field = 0;
   if (action == NEW) {
     candidate = 1;
     mode = FORMAT;
   } else {
     path[0] = pal[0] = 0;
     mode = PATH_INPUT;
+    path_warning = path_dirty = path_painted = path_submit = shift = 0;
+    path_form_begin();
   }
   paint(0);
 }
@@ -70,10 +74,17 @@ static void save(void) {
   else
     back();
 }
+static void path_error(const char *error) {
+  if (mode == PATH_INPUT) {
+    path_warning = 1;
+    path_form_message(error);
+  } else
+    notice(error);
+}
 static void paths_ready(void) {
   zos_stat_t st;
   if (!ending(path, 's')) {
-    notice("USE A .ZTS FILE NAME");
+    path_error("USE A .ZTS FILE NAME");
     return;
   }
   if (!*pal) {
@@ -82,17 +93,21 @@ static void paths_ready(void) {
     pal[i] = path[i] == 'S' ? 'P' : 'p';
   }
   if (!ending(pal, 'p')) {
-    notice("USE A .ZTP FILE NAME");
+    path_error("USE A .ZTP FILE NAME");
     return;
   }
   if (action == OPEN) {
-    mode = FORMAT;
     bits = (!stat(pal, &st) && st.s_size > 32) ? 8 : 4;
     update_count();
     if (!candidate) {
       bits = 4;
       update_count();
     }
+    if (!candidate) {
+      path_error("INVALID SIZE OR MISSING FILE");
+      return;
+    }
+    mode = FORMAT;
     paint(0);
     return;
   }
@@ -380,34 +395,21 @@ static void modal(byte k, int dx, int dy) {
     return;
   }
   if (mode == PATH_INPUT) {
-    char *s = field ? pal : path;
-    word n = strlen(s);
-    if (enter) {
-      paths_ready();
-      return;
+    byte event, result;
+    if (path_submit) return;
+    if (enter) event = ZUI_FORM_ENTER;
+    else if (k == '\t' || dy) event = dy < 0 || (k == '\t' && shift) ? ZUI_FORM_PREV : ZUI_FORM_NEXT;
+    else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
+    else if (k == '\b') event = ZUI_FORM_BACKSPACE;
+    else {
+      event = ZUI_FORM_TYPE;
+      if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
+      else if (shift && k == ';') k = ':';
+      else if (shift && k == '-') k = '_';
     }
-    if (k == '\t' || dy) {
-      field ^= 1;
-      paint(0);
-      return;
-    } else if (k == 'u' && ctrl)
-      s[0] = 0;
-    else if (k == '\b') {
-      if (n)
-        s[n - 1] = 0;
-    } else if (k >= 32 && k < 127 && n < PATH_MAX - 1) {
-      if (shift) {
-        if (k >= 'a' && k <= 'z')
-          k -= 32;
-        else if (k == ';')
-          k = ':';
-        else if (k == '-')
-          k = '_';
-      }
-      s[n] = k;
-      s[n + 1] = 0;
-    }
-    path_field(field);
+    result = zui_form_key(&path_form, &path_state, event, k);
+    if (result == ZUI_FORM_ACCEPT) path_submit = 1;
+    else if (result == ZUI_FORM_FIELD_CHANGED) path_dirty |= 1 << path_state.focus;
   }
 }
 static void key(byte k) {
@@ -546,8 +548,8 @@ static void click(byte down) {
       return;
     }
     if (mode == PATH_INPUT) {
-      field = my >= 84;
-      paint(0);
+      byte index = zui_form_field_at(&path_form, mx, my);
+      if (index < path_form.count) path_state.focus = index;
     }
     if (mode == FORMAT) {
       if (my >= 54 && my < 66) {
@@ -626,31 +628,70 @@ static void click(byte down) {
       run(mx < 248 ? COLOR : VIEW);
   }
 }
+static void flush_paths(byte input) {
+  static byte quiet, was_blank;
+  byte blank;
+  if (mode != PATH_INPUT || !(path_submit || path_dirty || path_painted != path_state.focus)) return;
+  blank = (zvb_ctrl_status & (1u << ZVB_CTRL_STATUS_VBLANK_BIT)) != 0;
+  if (input) quiet = 0;
+  else if (blank && !was_blank) ++quiet;
+  was_blank = blank;
+  if (quiet < (shift ? 4 : 2)) return;
+  zui_mouse_hide(&mouse);
+  if (path_submit) {
+    path_submit = 0;
+    paths_ready();
+    return;
+  }
+  if (path_warning && path_dirty) {
+    path_form_message(0);
+    path_warning = 0;
+  }
+  zui_form_draw_focus(&editor_ui, &path_form, &path_state, path_painted);
+  if (path_painted != path_state.focus)
+    path_dirty &= ~((1 << path_painted) | (1 << path_state.focus));
+  path_painted = path_state.focus;
+  for (byte i = 0; i < path_form.count; ++i)
+    if (path_dirty & (1 << i)) zui_form_draw_field(&editor_ui, &path_form, &path_state, i);
+  path_dirty = 0;
+}
+
 void poll(void) {
-  static byte release;
-  byte keys[16];
-  word n = sizeof(keys);
-  if (!read(DEV_STDIN, keys, &n)) {
-    for (byte i = 0; i < n; i++) {
+  static byte release, last;
+  byte keys[64], input = 0;
+  word n;
+  do {
+    n = sizeof keys;
+    if (read(DEV_STDIN, keys, &n)) break;
+    if (n) input = 1;
+    for (byte i = 0; i < n && running; i++) {
       byte k = keys[i];
       if (k == KB_RELEASED) {
         release = 1;
         continue;
       }
+      if (k == KB_NUMPAD_ENTER) k = '\n';
       if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL)
         ctrl = !release;
-      else if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT)
-        shift = !release;
-      else if (release) {
-        if (k == ' ' || k == '\b')
-          held = stroke = 0;
-      } else {
+      else if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) {
+        byte mask = k == KB_LEFT_SHIFT ? 1 : 2;
+        if (release) shift &= ~mask; else shift |= mask;
+      } else if (k == KB_CAPS_LOCK) {
+        if (!release && !caps_down) caps_lock ^= 1;
+        caps_down = !release;
+      } else if (release) {
+        if (k == last) last = 0;
+        if (k == ' ' || k == '\b') held = stroke = 0;
+      } else if ((mode != PATH_INPUT && k != '\n') || k != last || k == '\b') {
+        last = k;
         zui_mouse_hide(&mouse);
+        if (mode == PATH_INPUT && k == KB_NUMPAD_DOT) k = '.';
         key(k);
       }
       release = 0;
     }
-  }
+  } while (n && running && mode == PATH_INPUT);
+  flush_paths(input);
   byte before = buttons;
   if (zui_mouse_poll(&mouse)) {
     if (buttons)
