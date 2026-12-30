@@ -59,6 +59,29 @@ def shifted(key):
     return [":press SHIFT", ":run 350000", key, ":release SHIFT", ":run 350000", ":" + READY]
 
 
+def check_menus():
+    events = [":frame 1000000 before.ppm", "F10", ":frame 1000000 menu.ppm",
+              "DOWN", ":frame 1000000 moved.ppm",
+              "RIGHT RIGHT RIGHT RIGHT RIGHT ESC", ("mode", 0),
+              ":frame 1000000 restored.ppm"]
+    for files, setup, args in (
+        ({}, [], ""),
+        ({"a.zts": bytes(range(256)), "a.ztp": bytes(512)}, ["ENTER G"], "a.zts"),
+    ):
+        out = session(files, setup + events, args)
+        assert out["before.ppm"] == out["restored.ppm"]
+        before = out["menu.ppm"][-320*240*3:]
+        after = out["moved.ppm"][-320*240*3:]
+        rows = [y for y in range(240) if before[y*960:(y+1)*960] != after[y*960:(y+1)*960]]
+        assert rows and min(rows) >= 32 and max(rows) < 56
+
+    # #MOUS reports open File, release, then select Open by clicking its row.
+    packets = [(1, 28-160, 4-100), (0, 0, 0), (1, 0, 22)]
+    reports = b"".join(struct.pack("<Bhh", *packet) for packet in packets)
+    session({"m.bin": reports}, [":" + READY, ("mode", 1), ":" + READY,
+                                 ":" + READY, ("mode", 6)])
+
+
 def check_tiles():
     session({}, [("allocated", 1), *shifted("DELETE"), ("mode", 9), "ESC SPACE INSERT",
                  ("count", 2, 0), ("tile", 1, 0), ("pixels", 0), ("allocated", 1),
@@ -95,6 +118,7 @@ def check_tiles():
 
 
 def check():
+    check_menus()
     check_tiles()
     session({}, ["SPACE U", ("dirty", 0), "J", ("dirty", 1), "U RIGHT SPACE J", ("pixels", 0, 1)])
     short = bytes(range(22))

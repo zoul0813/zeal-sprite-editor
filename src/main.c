@@ -1,15 +1,16 @@
 #include "zse.h"
 #include <zos_keyboard.h>
-#include <zos_mouse.h>
-byte pos, ink = 1, tool, focus, mode, grid = 1, anchor, anchored, menu, choice, action, field, bits,
+#include "zeal_ui_mouse.h"
+byte pos, ink = 1, tool, focus, mode, grid = 1, anchor, anchored, action, field, bits,
           channel;
 word candidate, draft, browse;
 const char *message;
 char path[PATH_MAX], pal[PATH_MAX];
 static byte running = 1, shift, ctrl, stroke, held, prevpos, confirm_save;
-static zos_dev_t mouse;
-static word mx = 160;
-static byte my = 100, buttons, visible;
+static zui_mouse mouse;
+#define mx mouse.x
+#define my mouse.y
+#define buttons mouse.buttons
 static byte absolute_ink(void) { return depth == 4 ? bank * 16 + ink : ink; }
 static void notice(const char *s) {
   message = s;
@@ -167,8 +168,6 @@ static void run(byte a) {
     highlight(ink);
     paint(CELLS);
   }
-  if (mode == MENU)
-    back();
   action = a;
   if (a <= RECT) {
     tool = a;
@@ -292,49 +291,35 @@ static void change_rgb(int delta) {
     draft = (draft & ~(mask << s)) | ((word)v << s);
   color_controls();
 }
-static void menu_at(byte m) {
-  byte repaint = mode == MENU;
-  menu = m;
-  choice = menu_start[m];
+static zui_dropdown dropdown;
+static void menu_at(byte tab) {
   mode = MENU;
-  paint(repaint ? FULL : 0);
+  zui_dropdown_open(&editor_menu, &dropdown, tab);
+}
+static void menu_result(byte result) {
+  if (result == ZUI_MENU_OPEN)
+    return;
+  mode = EDIT;
+  if (result != ZUI_MENU_CLOSED) {
+    if (anchored) {
+      anchored = 0;
+      paint(CELLS);
+    }
+    run(result);
+  }
 }
 static void modal(byte k, int dx, int dy) {
   byte enter = k == '\n';
+  if (mode == MENU) {
+    if (k == KB_ESC || k == KB_F10)
+      menu_result(zui_dropdown_key(&editor_menu, &dropdown, ZUI_MENU_CANCEL));
+    else if (dx || dy || enter)
+      menu_result(zui_dropdown_key(&editor_menu, &dropdown, enter ? ZUI_MENU_ACCEPT :
+          dx < 0 ? ZUI_MENU_LEFT : dx > 0 ? ZUI_MENU_RIGHT : dy < 0 ? ZUI_MENU_UP : ZUI_MENU_DOWN));
+    return;
+  }
   if (k == KB_ESC || mode == EXACT || mode == HELP || mode == NOTICE) {
     back();
-    return;
-  }
-  if (mode == MENU) {
-    if (enter) {
-      run(actions[choice]);
-      return;
-    }
-    if (dx) {
-      menu_at((menu + MENU_COUNT + dx) % MENU_COUNT);
-      return;
-    }
-    if (dy) {
-      if (choice + dy < menu_start[menu])
-        choice = menu_start[menu + 1] - 1;
-      else if (choice + dy >= menu_start[menu + 1])
-        choice = menu_start[menu];
-      else
-        choice += dy;
-      paint(0);
-    }
-    return;
-  }
-  if (mode == CONFIRM) {
-    if (k == 'y') {
-      if (action >= INSERT_TILE)
-        tile_result(edit_tiles(action));
-      else if (confirm_save)
-        save();
-      else
-        start_file();
-    } else if (k == 'n')
-      back();
     return;
   }
   if (mode == BROWSER) {
@@ -525,18 +510,8 @@ static void click(byte down) {
     return;
   }
   if (mode == MENU) {
-    word x = MENU_LEFT + menu * MENU_WIDTH;
-    if (!down)
-      return;
-    word y = editor_ui.layout->header.y + editor_ui.layout->header.h + 1;
-    if (mx >= x && mx < x + 68 && my >= y) {
-      byte n = menu_start[menu] + (my - y) / ZUI_MENU_ROW_HEIGHT;
-      if (n < menu_start[menu + 1]) {
-        run(actions[n]);
-        return;
-      }
-    }
-    back();
+    if (down)
+      menu_result(zui_dropdown_click(&editor_menu, &dropdown, mx, my));
     return;
   }
   if (mode == BROWSER) {
@@ -602,8 +577,9 @@ static void click(byte down) {
   }
   if (!down)
     return;
-  if (my < 12 && mx >= MENU_LEFT && mx < MENU_LEFT + MENU_COUNT * MENU_WIDTH) {
-    menu_at((mx - MENU_LEFT) / MENU_WIDTH);
+  byte tab = zui_dropdown_tab_at(&editor_menu, mx, my);
+  if (tab != ZUI_MENU_CLOSED) {
+    menu_at(tab);
     return;
   }
   if (zui_hit(layout->strip, mx, my)) {
@@ -650,7 +626,6 @@ static void click(byte down) {
       run(mx < 248 ? COLOR : VIEW);
   }
 }
-static int clamp(int n, int max) { return n < 0 ? 0 : n > max ? max : n; }
 void poll(void) {
   static byte release;
   byte keys[16];
@@ -670,51 +645,28 @@ void poll(void) {
         if (k == ' ' || k == '\b')
           held = stroke = 0;
       } else {
-        if (visible) {
-          pointer(mx, my, 0);
-          visible = 0;
-        }
+        zui_mouse_hide(&mouse);
         key(k);
       }
       release = 0;
     }
   }
-  if (mouse >= 0) {
-    zos_mouse_state_t m;
-    n = sizeof(m);
-    if (read(mouse, &m, &n) || n != sizeof(m)) {
-      close(mouse);
-      mouse = -1;
-      buttons = stroke = 0;
-      if (visible) {
-        pointer(mx, my, 0);
-        visible = 0;
-      }
-      return;
-    }
-    byte b = m.buttons.raw & 3;
-    if (!m.x_axis && !m.y_axis && buttons == b)
-      return;
-    if (visible)
-      pointer(mx, my, 0);
-    mx = clamp(mx + m.x_axis, 319);
-    my = clamp(my + m.y_axis, 199);
-    byte down = b && !buttons;
-    buttons = b;
-    if (b)
-      click(down);
+  byte before = buttons;
+  if (zui_mouse_poll(&mouse)) {
+    if (buttons)
+      click(!before);
     else if (!held)
       stroke = 0;
-    visible = mode != EXACT;
-    if (visible)
-      pointer(mx, my, 1);
-  }
+    if (mode != EXACT)
+      zui_mouse_show(&mouse);
+  } else if (before && !buttons)
+    stroke = 0;
 }
 int main(int argc, char **argv) {
   if (ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)(KB_MODE_RAW | KB_READ_NON_BLOCK)))
     return 1;
-  mouse = open(MOUSE_DEVICE_NAME, O_RDONLY);
   init_memory();
+  zui_mouse_open(&mouse, &editor_ui, cursor_transfer);
   const char *err = load_doc("", "", 4, 1);
   if (err) {
     word len = strlen(err);
@@ -747,8 +699,7 @@ int main(int argc, char **argv) {
   while (running)
     poll();
   release_doc();
-  if (mouse >= 0)
-    close(mouse);
+  zui_mouse_close(&mouse);
   ioctl(DEV_STDIN, KB_CMD_SET_MODE, (void *)KB_MODE_COOKED);
   if (!err)
     end_video();

@@ -4,12 +4,22 @@ static const char *const names[] = {
     "ROTATE", "CLEAR",     "COPY",   "PASTE",     "UNDO",       "REDO",    "NEW",    "OPEN",
     "SAVE",   "SAVE AS",   "QUIT",   "TILES",     "COLOR",      "PREVIEW", "GRID",   "HELP",
     "INSERT", "DUPLICATE", "REMOVE", "MOVE LEFT", "MOVE RIGHT", "APPEND"};
-static const char *const menus[MENU_COUNT] = {"FILE", "EDIT", "TOOLS", "TILES", "PALETTE", "HELP"};
-const byte menu_start[MENU_COUNT + 1] = {0, 5, 11, 20, 26, 28, 29};
-const byte actions[] = {
-    NEW,         OPEN,      SAVE,        AS,        QUIT,       UNDO,   REDO,  COPY,  PASTE, CLEAR,
-    GRID,        PEN,       ERASE,       FILL,      PICK,       LINE,   RECT,  FLIPX, FLIPY, ROTATE,
-    INSERT_TILE, DUPLICATE, REMOVE_TILE, MOVE_LEFT, MOVE_RIGHT, BROWSE, COLOR, VIEW,  GUIDE};
+static const zui_dropdown_tab tabs[] = {
+    {"FILE", 26, 45, 0, 5}, {"EDIT", 71, 45, 5, 6},
+    {"TOOLS", 116, 45, 11, 9}, {"TILES", 161, 45, 20, 6},
+    {"PALETTE", 206, 45, 26, 2}, {"HELP", 251, 30, 28, 1}};
+static const byte actions[] = {
+    NEW,         OPEN,     SAVE,        AS,        QUIT,      UNDO,   REDO,       COPY,  PASTE, CLEAR,
+    GRID,        PEN,      ERASE,       FILL,      PICK,      LINE,   RECT,       FLIPX, FLIPY, ROTATE,
+    INSERT_TILE, DUPLICATE, REMOVE_TILE, MOVE_LEFT, MOVE_RIGHT, APPEND_TILE, BROWSE, COLOR, VIEW, GUIDE};
+static void menu_item(byte index, zui_dropdown_item *item) {
+  item->command = actions[index];
+  item->label = names[item->command];
+  item->shortcut = 0;
+  item->checked = 0;
+}
+static void restore_menu(const zui_rect *);
+const zui_dropdown_bar editor_menu = {&editor_ui, tabs, menu_item, restore_menu, 6, 68};
 static void frame(word x, byte y, word w, byte h, byte c) {
   zui_rect r = {x,y,w,h};
   zui_frame(&editor_ui, r, c);
@@ -44,6 +54,16 @@ static void cell(word p) {
   box(thumb_x + i, 174 + j, 1, 1, c);
   previous[p] = v;
 }
+static void canvas_selection(void) {
+  if (anchored)
+    frame(24 + (anchor & 15) * 10, 12 + (anchor >> 4) * 10, 9, 9, GOLD);
+  if (!focus) {
+    word x = 24 + (pos & 15) * 10;
+    byte y = 12 + (pos >> 4) * 10;
+    frame(x, y, 9, 9, BG);
+    frame(x + 1, y + 1, 7, 7, WHITE);
+  }
+}
 static void canvas(byte all) {
   thumb_x = 22 + 20 * (tile % STRIP_SIZE);
   if (all == MOVE) {
@@ -55,14 +75,7 @@ static void canvas(byte all) {
       if (all || previous[p] != pixels[p] || p == last || p == pos || p == oldanchor || p == anchor)
         cell(p);
     }
-  if (anchored)
-    frame(24 + (anchor & 15) * 10, 12 + (anchor >> 4) * 10, 9, 9, GOLD);
-  if (!focus) {
-    word x = 24 + (pos & 15) * 10;
-    byte y = 12 + (pos >> 4) * 10;
-    frame(x, y, 9, 9, BG);
-    frame(x + 1, y + 1, 7, 7, WHITE);
-  }
+  canvas_selection();
   last = pos;
   oldanchor = anchor;
 }
@@ -164,21 +177,58 @@ static void status(void) {
   number(232, 193, pos >> 4, WHITE, PANEL);
   label(274, 193, "F1 HELP", WHITE, PANEL);
 }
-static void workspace(void) {
-  box(0, 0, 320, 200, BG);
-  zui_heading(&editor_ui, editor_ui.layout->header, MENU_LEFT, 2, MENU_WIDTH, menus, MENU_COUNT);
-  label(4, 2, "ZSE", MINT, PANEL);
-  label(282, 2, depth == 4 ? "4 BPP" : "8 BPP", GOLD, PANEL);
+static void previews(void) {
   box(184, 12, 136, 52, PANEL);
   label(204, 17, "1X", MINT, PANEL);
   label(204, 52, "3X >", MINT, PANEL);
   frame(201, 29, 18, 18, BG);
   frame(245, 13, 50, 50, BG);
+}
+static void workspace(void) {
+  box(0, 0, 320, 200, BG);
+  zui_fill(&editor_ui, editor_ui.layout->header, PANEL);
+  zui_dropdown_tabs(&editor_menu);
+  label(4, 2, "ZSE", MINT, PANEL);
+  label(282, 2, depth == 4 ? "4 BPP" : "8 BPP", GOLD, PANEL);
+  previews();
   tools();
   swatches();
   strip();
   canvas(1);
   status();
+}
+static byte overlaps(const zui_rect *area, word x, byte y, word w, byte h) {
+  return x < area->x + area->w && x + w > area->x &&
+      y < area->y + area->h && y + h > area->y;
+}
+static void restore_menu(const zui_rect *area) {
+  box(area->x, area->y, area->w, area->h, BG);
+  byte preview = overlaps(area, 184, 12, 136, 52);
+  if (preview)
+    previews();
+  if (overlaps(area, 0, 12, 24, 160))
+    tools();
+  if (overlaps(area, 184, 64, 136, 108))
+    swatches();
+  for (byte y = 0; y < 16; ++y) {
+    byte row[16], zoom[48];
+    if (preview) {
+      for (byte x = 0; x < 16; ++x) {
+        row[x] = paper(pixels[y * 16 + x], (x ^ y) & 1);
+        memset(zoom + 3 * x, row[x], 3);
+      }
+      span(202, 30 + y, row, sizeof(row), 1);
+      for (byte j = 0; j < 3; ++j)
+        span(246, 14 + 3 * y + j, zoom, sizeof(zoom), 1);
+    }
+    if (!overlaps(area, 24, 12 + 10 * y, 160, 10))
+      continue;
+    for (byte x = 0; x < 16; ++x)
+      if (overlaps(area, 24 + 10 * x, 12 + 10 * y, 10, 10))
+        box(24 + 10 * x, 12 + 10 * y, 10 - grid, 10 - grid,
+            paper(pixels[y * 16 + x], (x ^ y) & 1));
+  }
+  canvas_selection();
 }
 static void browser(void) {
   word start = browse / 128 * 128;
@@ -320,17 +370,6 @@ void paint(byte changes) {
     if (changes & STATUS)
       status();
   }
-  if (mode == MENU) {
-    zui_rect r;
-    zui_menu_rect(&editor_ui, &r, MENU_LEFT + menu * MENU_WIDTH, 68, 0, 1);
-    /* Sprite intentionally allows the last menu to clip at the right edge. */
-    r.x = MENU_LEFT + menu * MENU_WIDTH;
-    for (byte i = menu_start[menu]; i < menu_start[menu + 1]; i++, r.y += ZUI_MENU_ROW_HEIGHT)
-      zui_menu_row(&editor_ui, r, names[actions[i]], 0, 0, i == choice);
-  } else if (mode != EDIT)
+  if (mode != EDIT)
     dialog();
-}
-void pointer(word x, byte y, byte show) {
-  static byte backing[64];
-  zui_pointer8(&editor_ui, x, y, show, backing, cursor_transfer);
 }
