@@ -26,6 +26,10 @@ static void back(void) {
   mode = EDIT;
   paint(FULL);
 }
+static void dismiss(void) {
+  mode = EDIT;
+  restore_dialog();
+}
 static void loaded(const char *error) {
   if (error) {
     notice(error);
@@ -67,9 +71,10 @@ static byte ending(char *s, char c) {
 }
 static void save(void) {
   const char *error = save_doc(path, pal);
-  if (error)
+  if (error) {
+    if (!dirty) paint_status();
     notice(error);
-  else if (mode == EDIT)
+  } else if (mode == EDIT)
     paint(STATUS);
   else
     back();
@@ -83,11 +88,12 @@ static void path_error(const char *error) {
 }
 static void paths_ready(void) {
   zos_stat_t st;
+  byte auto_palette = !*pal;
   if (!ending(path, 's')) {
     path_error("USE A .ZTS FILE NAME");
     return;
   }
-  if (!*pal) {
+  if (auto_palette) {
     word i = strlen(path) - 1;
     strcpy(pal, path);
     pal[i] = path[i] == 'S' ? 'P' : 'p';
@@ -104,6 +110,7 @@ static void paths_ready(void) {
       update_count();
     }
     if (!candidate) {
+      if (auto_palette) *pal = 0;
       path_error("INVALID SIZE OR MISSING FILE");
       return;
     }
@@ -177,12 +184,14 @@ static void tile_command(byte op) {
   tile_result(edit_tiles(op));
 }
 static void run(byte a) {
+  byte repaint = anchored || focus;
   stroke = held = anchored = 0;
   if (focus) {
     focus = 0;
     highlight(ink);
-    paint(CELLS);
   }
+  if (repaint)
+    paint(CELLS);
   action = a;
   if (a <= RECT) {
     tool = a;
@@ -292,11 +301,8 @@ static void draw(byte erase) {
   byte simple = stroke && !anchored && (!buttons || prevpos == pos);
   prevpos = pos;
   anchored = 0;
-  if (simple) {
-    paint(MOVE);
-    label(82, 193, "*", GOLD, PANEL);
-  } else
-    paint(CELLS | STATUS);
+  paint(simple ? MOVE : CELLS);
+  label(82, 193, "*", GOLD, PANEL);
 }
 static void change_rgb(int delta) {
   byte s = channel == 0 ? 11 : channel == 1 ? 5 : 0;
@@ -315,13 +321,8 @@ static void menu_result(byte result) {
   if (result == ZUI_MENU_OPEN)
     return;
   mode = EDIT;
-  if (result != ZUI_MENU_CLOSED) {
-    if (anchored) {
-      anchored = 0;
-      paint(CELLS);
-    }
+  if (result != ZUI_MENU_CLOSED)
     run(result);
-  }
 }
 static void modal(byte k, int dx, int dy) {
   byte enter = k == '\n';
@@ -334,7 +335,10 @@ static void modal(byte k, int dx, int dy) {
     return;
   }
   if (k == KB_ESC || mode == EXACT || mode == HELP || mode == NOTICE) {
-    back();
+    if (mode == BROWSER || mode == EXACT || mode == RGB)
+      back();
+    else
+      dismiss();
     return;
   }
   if (mode == BROWSER) {
@@ -394,6 +398,19 @@ static void modal(byte k, int dx, int dy) {
     format_controls();
     return;
   }
+  if (mode == CONFIRM) {
+    if (k == 'n')
+      dismiss();
+    else if (k == 'y') {
+      if (action >= INSERT_TILE)
+        tile_result(edit_tiles(action));
+      else if (confirm_save)
+        save();
+      else
+        start_file();
+    }
+    return;
+  }
   if (mode == PATH_INPUT) {
     byte event, result;
     if (path_submit) return;
@@ -402,6 +419,7 @@ static void modal(byte k, int dx, int dy) {
     else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
     else if (k == '\b') event = ZUI_FORM_BACKSPACE;
     else {
+      if (ctrl) return;
       event = ZUI_FORM_TYPE;
       if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
       else if (shift && k == ';') k = ':';
@@ -417,6 +435,13 @@ static void key(byte k) {
       dy = (k == KB_DOWN_ARROW) - (k == KB_UP_ARROW);
   if (mode != EDIT) {
     modal(k, dx, dy);
+    return;
+  }
+  if (ctrl) {
+    if (k == 'z') run(UNDO);
+    else if (k == 'y') run(REDO);
+    else if (k == 'c') run(COPY);
+    else if (k == 'v') run(PASTE);
     return;
   }
   if (k == KB_INSERT || k == 'd' || (shift && k == KB_DELETE)) {
@@ -490,15 +515,9 @@ static void key(byte k) {
     menu_at(0);
     return;
   }
-  if (ctrl && k == 'y') {
-    run(REDO);
-    return;
-  }
   static const byte keys[] = {'p',   'e',       'f', 'i',   'l',   'r',   'x', 'y',
                               't',   KB_DELETE, 'c', 'v',   'u',   'j',   'n', 'o',
                               KB_F2, 'a',       'q', KB_F3, KB_F4, KB_F5, 'g', KB_F1};
-  if (ctrl && k == 'z')
-    k = 'u';
   for (byte i = 0; i < sizeof(keys); i++)
     if (k == keys[i]) {
       run(i);
@@ -537,12 +556,12 @@ static void click(byte down) {
     if (!down)
       return;
     if (mode == HELP || mode == NOTICE) {
-      back();
+      key(KB_ESC);
       return;
     }
     if (my >= 153 && my < 165) {
       if (mx >= 191)
-        back();
+        key(KB_ESC);
       else if (mx >= 36 && mx < 120)
         key(mode == CONFIRM ? 'y' : '\n');
       return;
@@ -637,10 +656,12 @@ static void flush_paths(byte input) {
   else if (blank && !was_blank) ++quiet;
   was_blank = blank;
   if (quiet < (shift ? 4 : 2)) return;
+  byte show = mouse.visible;
   zui_mouse_hide(&mouse);
   if (path_submit) {
     path_submit = 0;
     paths_ready();
+    if (show && mode != EXACT) zui_mouse_show(&mouse);
     return;
   }
   if (path_warning && path_dirty) {
@@ -654,10 +675,11 @@ static void flush_paths(byte input) {
   for (byte i = 0; i < path_form.count; ++i)
     if (path_dirty & (1 << i)) zui_form_draw_field(&editor_ui, &path_form, &path_state, i);
   path_dirty = 0;
+  if (show && mode != EXACT) zui_mouse_show(&mouse);
 }
 
 void poll(void) {
-  static byte release, last;
+  static byte release, last, changed_mode;
   byte keys[64], input = 0;
   word n;
   do {
@@ -682,11 +704,16 @@ void poll(void) {
       } else if (release) {
         if (k == last) last = 0;
         if (k == ' ' || k == '\b') held = stroke = 0;
-      } else if ((mode != PATH_INPUT && k != '\n') || k != last || k == '\b') {
+      } else if (k != last || (!changed_mode && ((mode != PATH_INPUT && k != '\n') || k == '\b'))) {
+        byte before = mode;
         last = k;
         zui_mouse_hide(&mouse);
-        if (mode == PATH_INPUT && k == KB_NUMPAD_DOT) k = '.';
+        if (mode == PATH_INPUT) {
+          if (k == KB_NUMPAD_DOT) k = '.';
+          else if (k >= KB_NUMPAD_0 && k <= KB_NUMPAD_9) k = '0' + k - KB_NUMPAD_0;
+        }
         key(k);
+        changed_mode = mode != before;
       }
       release = 0;
     }

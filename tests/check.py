@@ -63,13 +63,15 @@ def check_menus():
     events = [":frame 1000000 before.ppm", "F10", ":frame 1000000 menu.ppm",
               "DOWN", ":frame 1000000 moved.ppm",
               "RIGHT RIGHT RIGHT RIGHT RIGHT ESC", ("mode", 0),
-              ":frame 1000000 restored.ppm"]
+              ":frame 1000000 restored.ppm", "F10 LEFT ENTER", ("mode", 4), "ESC",
+              ":frame 1000000 help-restored.ppm"]
     for files, setup, args in (
         ({}, [], ""),
         ({"a.zts": bytes(range(256)), "a.ztp": bytes(512)}, ["ENTER G"], "a.zts"),
     ):
         out = session(files, setup + events, args)
         assert out["before.ppm"] == out["restored.ppm"]
+        assert out["before.ppm"] == out["help-restored.ppm"]
         before = out["menu.ppm"][-320*240*3:]
         after = out["moved.ppm"][-320*240*3:]
         rows = [y for y in range(240) if before[y*960:(y+1)*960] != after[y*960:(y+1)*960]]
@@ -134,6 +136,13 @@ def check_tiles():
 def check():
     check_menus()
     check_tiles()
+    # A failed Open must not retain the automatically derived palette path.
+    session({"x.ztp": bytes(32), "r.zts": bytes(256), "r.ztp": bytes(512)},
+            ["O X PERIOD Z T S ENTER", ("mode", 6), ("pal", 0),
+             "DELETE R PERIOD Z T S ENTER", ("mode", 7), ("bits", 8)])
+    out = session({}, ["L", ":frame 1000000 line.ppm", "SPACE F1 ESC",
+                       ":frame 1000000 line-restored.ppm"])
+    assert out["line.ppm"] == out["line-restored.ppm"]
     session({}, ["SPACE U", ("dirty", 0), "J", ("dirty", 1), "U RIGHT SPACE J", ("pixels", 0, 1)])
     short = bytes(range(22))
     raw = bytes(range(128)) * 3
@@ -159,7 +168,7 @@ def check():
     session({}, ["L SPACE RIGHT RIGHT SPACE", ("pixels", 1, 1, 1, 0),
                  "X", ("pixels", 0), "X T", ("pixels", *([0] * 15), 1),
                  "DELETE R SPACE DOWN DOWN RIGHT RIGHT SPACE", ("pixels", 0, 0, 1, 1, 1)])
-    session({"bad.zts": bytes(129)}, ["ENTER", ("mode", 9), "ESC", ("count", 1, 0)], "bad.zts")
+    session({"bad.zts": bytes(129)}, [("mode", 9), "ESC", ("count", 1, 0)], "bad.zts")
     session({"bad.zts": raw, "bad.ztp": bytes(3)}, ["ENTER", ("mode", 9)], "bad.zts")
     guard = {"art.zts": raw, "art.bts": b"keep"}
     assert session(guard, ["ENTER SPACE F2", ("dirty", 1), ("mode", 9)], "art.zts") == guard

@@ -6,17 +6,22 @@ static const char *const names[] = {
     "INSERT", "DUPLICATE", "REMOVE", "MOVE LEFT", "MOVE RIGHT", "APPEND"};
 static const zui_dropdown_tab tabs[] = {
     {"FILE", 26, 45, 0, 5}, {"EDIT", 71, 45, 5, 6},
-    {"TOOLS", 116, 45, 11, 9}, {"TILES", 161, 45, 20, 6},
-    {"PALETTE", 206, 45, 26, 2}, {"HELP", 251, 30, 28, 1}};
+    {"TOOLS", 116, 45, 11, 9}, {"TILES", 161, 45, 20, 7},
+    {"PALETTE", 206, 45, 27, 2}, {"HELP", 251, 30, 29, 1}};
 static const byte actions[] = {
     NEW,         OPEN,     SAVE,        AS,        QUIT,      UNDO,   REDO,       COPY,  PASTE, CLEAR,
     GRID,        PEN,      ERASE,       FILL,      PICK,      LINE,   RECT,       FLIPX, FLIPY, ROTATE,
     INSERT_TILE, DUPLICATE, REMOVE_TILE, MOVE_LEFT, MOVE_RIGHT, APPEND_TILE, BROWSE, COLOR, VIEW, GUIDE};
+static const char *const shortcuts[] = {
+    "N", "O", "F2", "A", "Q", "U", "J", "C", "V", "Del", "G",
+    "P", "E", "F", "I", "L", "R", "X", "Y", "T",
+    "Ins", "D", "Shift+Del", 0, 0, 0, "F3", "F4", "F5", "F1"
+};
 static void menu_item(byte index, zui_dropdown_item *item) {
   item->command = actions[index];
   item->label = names[item->command];
-  item->shortcut = 0;
-  item->checked = 0;
+  item->shortcut = shortcuts[index];
+  item->checked = item->command == GRID ? grid : item->command <= RECT && item->command == tool;
 }
 static void restore_menu(const zui_rect *);
 const zui_dropdown_bar editor_menu = {&editor_ui, tabs, menu_item, restore_menu, 6, 68};
@@ -159,7 +164,7 @@ static void strip(void) {
   if (count <= start + STRIP_SIZE && count < tile_limit(depth))
     button(21 + 20 * (count - start), 176, 17, "+", 1);
 }
-static void status(void) {
+void paint_status(void) {
   char shortname[14];
   const char *s = filename;
   for (const char *p = filename; *p; p++)
@@ -199,7 +204,7 @@ static void workspace(void) {
   swatches();
   strip();
   canvas(1);
-  status();
+  paint_status();
 }
 static byte overlaps(const zui_rect *area, word x, byte y, word w, byte h) {
   return x < area->x + area->w && x + w > area->x &&
@@ -258,6 +263,18 @@ static void restore_menu(const zui_rect *area) {
     }
   }
   video_clip(0);
+}
+void restore_dialog(void) {
+  zui_rect area;
+  area = editor_ui.layout->modal;
+  area.w += 2;
+  area.h += 2;
+  restore_menu(&area);
+  if (area.y + area.h > editor_ui.layout->strip.y) {
+    video_clip(&area);
+    strip();
+    video_clip(0);
+  }
 }
 static void browser(void) {
   word start = browse / 128 * 128;
@@ -393,22 +410,22 @@ void paint(byte changes) {
   else {
     if (changes & TOOLS)
       tools();
-    if (changes & MOVE) {
+    if (changes & (MOVE | CELLS)) {
       byte before = last;
-      canvas(MOVE);
-      if ((before & 15) != (pos & 15))
-        number(201, 193, pos & 15, WHITE, PANEL);
-      if ((before >> 4) != (pos >> 4))
-        number(232, 193, pos >> 4, WHITE, PANEL);
+      canvas(changes & MOVE ? MOVE : 0);
+      if (!(changes & STATUS)) {
+        if ((before & 15) != (pos & 15))
+          number(201, 193, pos & 15, WHITE, PANEL);
+        if ((before >> 4) != (pos >> 4))
+          number(232, 193, pos >> 4, WHITE, PANEL);
+      }
     }
-    if (changes & CELLS)
-      canvas(0);
     if (changes & SWATCH)
       swatches();
     if (changes & STRIP)
       strip();
     if (changes & STATUS)
-      status();
+      paint_status();
   }
   if (mode != EDIT)
     dialog();
