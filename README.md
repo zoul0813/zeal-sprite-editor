@@ -69,7 +69,22 @@ zde exec cmake --build build -j 3
 python3 tests/check.py
 ```
 
-The binary and linker map are in `bin/`. Tests require Python 3, zeal-headless and a compatible ZealOS ROM with HostFS and autoexec support. Set ZSE_ROM to override ~/.zeal8bit/roms/default.img and ZSE_EMULATOR to override zeal-headless. Tests use temporary copies, a disposable EEPROM and isolated HostFS. Mouse tests substitute a file of ZealOS packets for the device name in a disposable binary copy.
+The binary and linker map are in `bin/`. Tests require Python 3, `zeal-headless`,
+and a ZealOS ROM with HostFS, autoexec, TF, and the `cp` command. Set
+`ZSE_ROM` to override `~/.zeal8bit/roms/default.img` and `ZSE_EMULATOR` to
+override `zeal-headless`.
+
+Sprite document tests run on disposable copies of a ZealFS v2 TF image
+mounted as `T:`. Set `ZSE_TF_BASE` to a fixture without Sprite files. The
+runner falls back to `ZEAL_TF_BASE`, then `~/.zeal8bit/roms/tf.img`.
+HostFS supplies the app, startup script, and fixture files. The runner
+checks the document files directly in the TF image after the emulator exits.
+Mouse tests substitute a file of ZealOS packets for the device name in a
+disposable binary copy.
+
+Run `python3 tests/check.py --bank-save` for the separate TF regression.
+It inserts a tile into a full 16 KiB bank, checks undo and redo, then
+verifies the expanded tileset and palette byte-for-byte.
 
 On the 10 MHz emulator, a sample cursor move took 185,432 cycles and a pencil mark took 107,480 cycles from key injection to the next input poll. Full workspace redraws take around a second. These are emulator measurements. For board verification, open the sample on a ZVB 1.0.0 machine, test keyboard and mouse strokes, save a copy to writable storage, reopen it, and verify the shell display and keyboard after quitting. Also check read-only media, a full disk and low RAM before relying on original assets.
 

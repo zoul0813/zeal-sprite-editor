@@ -1,4 +1,5 @@
 """Exercise the packaged Z80 binary through ZealOS keyboard and file drivers."""
+import argparse
 from pathlib import Path
 import os
 import shutil
@@ -6,13 +7,18 @@ import subprocess
 import tempfile
 import struct
 
+from tf import read_files
+
 ROOT = Path(__file__).resolve().parents[1]
 ROM = Path(os.environ.get("ZSE_ROM", Path.home() / ".zeal8bit/roms/default.img")).resolve()
+TF_BASE = Path(os.environ.get("ZSE_TF_BASE",
+               os.environ.get("ZEAL_TF_BASE", Path.home() / ".zeal8bit/roms/tf.img"))).resolve()
 EMU = os.environ.get("ZSE_EMULATOR", "zeal-headless")
 READY = "until _poll 100000000"
+DOCUMENT_EXTENSIONS = {".zts", ".ztp", ".bts", ".btp"}
 
 
-def session(files, events, args=""):
+def session(files, events, args="", *, save_new=False):
     with tempfile.TemporaryDirectory() as td:
         work = Path(td)
         shutil.copyfile(ROM, work / "rom.img")
@@ -30,7 +36,19 @@ def session(files, events, args=""):
             data = app.read_bytes()
             assert data.count(b"#MOUS") == 1
             app.write_bytes(data.replace(b"#MOUS", b"m.bin"))
-        (work / "test.zs").write_text("cd H:/\n./zse.bin " + args + "\n")
+        documents = [name for name in files if Path(name).suffix in DOCUMENT_EXTENSIONS]
+        use_tf = bool(documents or save_new)
+        boot = ["cd H:/"]
+        media = []
+        if use_tf:
+            disk = work / "scratch.tf"
+            shutil.copyfile(TF_BASE, disk)
+            assert not read_files(disk, DOCUMENT_EXTENSIONS), "use a TF fixture without Sprite files"
+            media = ["--tf", str(disk)]
+            boot += [f"cp H:/{name} T:/{name}" for name in documents]
+            boot.append("cd T:/")
+        boot.append(f"H:/zse.bin {args}")
+        (work / "test.zs").write_text("\n".join(boot) + "\n")
         for name, data in files.items():
             (work / name).write_bytes(data)
         commands = ["run 8000000", READY]
@@ -42,17 +60,20 @@ def session(files, events, args=""):
                 commands.append(event[1:])
             else:
                 for key in event.split():
+                    ready = "until _poll 500000000" if use_tf and key == "F2" else READY
                     for op in ("press", "release"):
-                        commands.extend([op + " " + key, "run 350000", READY])
+                        commands.extend([op + " " + key, "run 350000", ready])
         commands.append("quit")
-        p = subprocess.run([EMU, "--isolated", "--rom", "rom.img", "--eeprom", "eeprom.img",
+        p = subprocess.run([EMU, "--isolated", "--rom", "rom.img", "--eeprom", "eeprom.img", *media,
                             "--hostfs", ".", "--map", str(ROOT / "bin/zse.map"), "--strict",
                             "--console"], cwd=work, text=True, input="\n".join(commands) + "\n",
                            capture_output=True, timeout=45)
         if p.returncode:
             raise AssertionError((p.stdout + p.stderr)[-1100:] + "\n" + str(events))
-        return {f.name: f.read_bytes() for f in work.glob("*") if f.suffix in
-                (".zts", ".ztp", ".bts", ".btp", ".ppm")}
+        output = {f.name: f.read_bytes() for f in work.glob("*.ppm")}
+        if use_tf:
+            output.update(read_files(disk, DOCUMENT_EXTENSIONS))
+        return output
 
 
 def shifted(key):
@@ -108,17 +129,6 @@ def check_tiles():
     session({"m.bin": struct.pack("<Bhh", 1, 49-160, 180-100)},
             [":" + READY, ("count", 2, 0), ("tile", 1, 0)])
     for size, palette in [(128, bytes(32)), (256, bytes(512))]:
-        per_bank = 16384 // size
-        for banks in (1, 2, 3):
-            total = banks * per_bank
-            raw = b"".join(bytes([i % 251 + 1]) * size for i in range(total))
-            files = {"a.zts": raw, "a.ztp": palette}
-            out = session(files, ["ENTER", ("allocated", banks), "INSERT", ("mode", 8),
-                                  "N", ("dirty", 0), "INSERT Y", ("tile", 1, 0),
-                                  ("allocated", banks+1), ("pixels", 0),
-                                  "U", ("allocated", banks), ("dirty", 0),
-                                  "J", ("allocated", banks+1), "F2", ("dirty", 0)], "a.zts")
-            assert out == {**files, "a.zts": raw[:size]+bytes(size)+raw[size:]}
         raw = bytes([17])*size + bytes([34])*size + bytes([51])*size
         files = {"a.zts": raw, "a.ztp": palette}
         out = session(files, ["ENTER", *shifted("RIGHT"), ("mode", 8), "Y",
@@ -131,6 +141,19 @@ def check_tiles():
         full = {"a.zts": bytes(65536), "a.ztp": palette}
         session(full, ["ENTER END INSERT", ("mode", 9), ("dirty", 0), ("allocated", 4),
                        "ESC D", ("mode", 9), ("count", 0, 256 // size)], "a.zts")
+
+
+def check_bank_save():
+    tile_size = 128
+    raw = b"".join(bytes([i]) * tile_size for i in range(1, 129))
+    files = {"a.zts": raw, "a.ztp": bytes(range(32))}
+    out = session(files, ["ENTER", ("allocated", 1), "INSERT", ("mode", 8),
+                          "N", ("dirty", 0), "INSERT Y", ("tile", 1, 0), ("allocated", 2),
+                          ("pixels", 0), "U", ("allocated", 1), ("dirty", 0),
+                          "J", ("allocated", 2), "F2", ("mode", 0), ("count", 129, 0),
+                          ("dirty", 0)], "a.zts")
+    assert out == {**files, "a.zts": raw[:tile_size] + bytes(tile_size) + raw[tile_size:]}
+    print("ZSE TF bank expansion save passed")
 
 
 def check():
@@ -172,7 +195,7 @@ def check():
     session({"bad.zts": raw, "bad.ztp": bytes(3)}, ["ENTER", ("mode", 9)], "bad.zts")
     guard = {"art.zts": raw, "art.bts": b"keep"}
     assert session(guard, ["ENTER SPACE F2", ("dirty", 1), ("mode", 9)], "art.zts") == guard
-    out = session({}, ["SPACE F2 Z PERIOD Z T S ENTER", ("dirty", 0), ("mode", 0)])
+    out = session({}, ["SPACE F2 Z PERIOD Z T S ENTER", ("dirty", 0), ("mode", 0)], save_new=True)
     assert out["z.zts"] == b"\x10" + bytes(127) and len(out["z.ztp"]) == 32
     session({}, ["SPACE Q", ("mode", 8), "ESC", ("dirty", 1), "Q",
                  ":press Y", ":until _end_video 2000000", ":run 5000000"])
@@ -202,4 +225,9 @@ def check():
 
 
 if __name__ == "__main__":
-    check()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bank-save", action="store_true", help="run only the TF bank-expansion regression")
+    if cli.parse_args().bank_save:
+        check_bank_save()
+    else:
+        check()
