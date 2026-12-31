@@ -468,9 +468,11 @@ static void key(byte k) {
       return;
     }
     pos = ((pos + dx) & 15) | ((pos + dy * 16) & 240);
-    if (held)
+    if (held) {
+      // Keyboard steps paint one cell, including when the cursor wraps.
+      prevpos = pos;
       draw(held == 2);
-    else if (anchored)
+    } else if (anchored)
       paint(CELLS | STATUS);
     else
       paint(MOVE);

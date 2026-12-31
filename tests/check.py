@@ -156,9 +156,24 @@ def check_bank_save():
     print("ZSE TF bank expansion save passed")
 
 
+def check_wrap_strokes():
+    for approach, before, direction, after in [
+        ("LEFT", 15, "RIGHT", 0), ("", 0, "LEFT", 15),
+        ("UP", 240, "DOWN", 0), ("", 0, "UP", 240),
+    ]:
+        for key, background, setup in [("SPACE", 0, []), ("BACKSPACE", 1, ["F SPACE P"])]:
+            pixels = [background] * 256
+            pixels[before] = pixels[after] = 1 - background
+            session({}, [*setup, approach, ("pos", before), ":press " + key,
+                         ":run 350000", ":" + READY, direction, ("pos", after),
+                         ("pixels", *pixels), ":release " + key, ":run 350000",
+                         ":" + READY, "U", ("pixels", *([background] * 256))])
+
+
 def check():
     check_menus()
     check_tiles()
+    check_wrap_strokes()
     # A failed Open must not retain the automatically derived palette path.
     session({"x.ztp": bytes(32), "r.zts": bytes(256), "r.ztp": bytes(512)},
             ["O X PERIOD Z T S ENTER", ("mode", 6), ("pal", 0),
