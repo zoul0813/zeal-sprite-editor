@@ -1,5 +1,5 @@
 #include "zse.h"
-#include "zeal_ui_suite.h"
+#include "zeal_ui_dark.h"
 #include <zos_video.h>
 #include <zvb_hardware.h>
 #include <zvb_gfx.h>
@@ -125,8 +125,8 @@ void palette(byte exact) {
   transfer(VIDEO, VID_MEM_PALETTE_OFFSET, rgb, 512, 1);
   if (exact)
     return;
-  transfer(VIDEO, VID_MEM_PALETTE_OFFSET + BG * 2, (void *)zui_suite_theme.rgb565,
-           sizeof(zui_suite_theme.rgb565), 1);
+  transfer(VIDEO, VID_MEM_PALETTE_OFFSET + BG * 2, (void *)zui_dark_theme.rgb565,
+           sizeof(zui_dark_theme.rgb565), 1);
   // Only remap artwork under the six UI colors, never change document indices.
   for (i = BG; i < 256; i++) {
     if (i >= colors) {
@@ -172,7 +172,7 @@ static void ui_frame(void *target, word x, word y, word w, word h, byte color) {
 static const zui_renderer ui_renderer = {ui_fill, ui_write, ui_frame};
 void init_memory(void) {
   os = read_page;
-  zui_init(&editor_ui, &zui_suite_theme, &ui_renderer, 0, 320, 200, ui_row, sizeof(ui_row));
+  zui_init(&editor_ui, &zui_dark_theme, &ui_renderer, 0, 320, 200, ui_row, sizeof(ui_row));
 }
 void begin_video(void) {
   byte border = BG;
