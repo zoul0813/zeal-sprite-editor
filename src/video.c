@@ -9,6 +9,7 @@ static byte os;
 static word original[256];
 static gfx_context gfx;
 static zui_rect clip;
+static byte fill_row[320];
 #define BITMAP (VID_MEM_TILESET_ADDR >> 14)
 #define VIDEO (VID_MEM_PHYS_ADDR_START >> 14)
 // Page zero normally contains the kernel. Never call an OS routine while mapped.
@@ -90,7 +91,6 @@ void cursor_transfer(void *target, word x, word y, byte w, byte h, byte *data, b
   }
 }
 void box(word x, byte y, word w, byte h, byte color) {
-  word a;
   if (clip.w) {
     zui_rect area = {x, y, w, h};
     if (!video_crop(&area))
@@ -100,20 +100,18 @@ void box(word x, byte y, word w, byte h, byte color) {
     w = area.w;
     h = area.h;
   }
-  a = address(x, y);
+  // SDCC's memset fills by copying the destination back into itself.
+  // Fill a RAM row so the framebuffer receives writes only.
+  memset(fill_row, color, w);
+  word a = address(x, y);
   while (h--) {
     word offset = a & 16383, first = 16384 - offset;
     byte page = BITMAP + (a >> 14);
-    __asm__("di");
-    page0 = page;
     if (w > first) {
-      memset((void *)offset, color, first);
-      page0 = page + 1;
-      memset((void *)0, color, w - first);
+      transfer(page, offset, fill_row, first, 1);
+      transfer(page + 1, 0, fill_row, w - first, 1);
     } else
-      memset((void *)offset, color, w);
-    page0 = os;
-    __asm__("ei");
+      transfer(page, offset, fill_row, w, 1);
     a += 320;
   }
 }
