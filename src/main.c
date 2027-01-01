@@ -1,15 +1,17 @@
 #include "zse.h"
 #include <zos_keyboard.h>
 #include <zvb_hardware.h>
+#include "zeal_ui_keyboard.h"
 #include "zeal_ui_mouse.h"
 byte pos, ink = 1, tool, focus, mode, grid = 1, anchor, anchored, action, bits,
           channel;
 word candidate, draft, browse;
 const char *message;
 char path[PATH_MAX], pal[PATH_MAX];
-static byte running = 1, shift, ctrl, stroke, held, prevpos, confirm_save;
+static byte running = 1, stroke, held, prevpos, confirm_save;
 static zui_mouse mouse;
-static byte path_dirty, path_painted, path_submit, caps_lock, caps_down;
+static byte path_dirty, path_painted, path_submit;
+static zui_keyboard keyboard;
 static byte path_warning;
 #define mx mouse.x
 #define my mouse.y
@@ -59,7 +61,7 @@ static void start_file(void) {
   } else {
     path[0] = pal[0] = 0;
     mode = PATH_INPUT;
-    path_warning = path_dirty = path_painted = path_submit = shift = 0;
+    path_warning = path_dirty = path_painted = path_submit = 0;
     path_form_begin();
   }
   paint(0);
@@ -415,15 +417,13 @@ static void modal(byte k, int dx, int dy) {
     byte event, result;
     if (path_submit) return;
     if (enter) event = ZUI_FORM_ENTER;
-    else if (k == '\t' || dy) event = dy < 0 || (k == '\t' && shift) ? ZUI_FORM_PREV : ZUI_FORM_NEXT;
-    else if (k == KB_DELETE || (k == 'u' && ctrl)) event = ZUI_FORM_CLEAR;
+    else if (k == '\t' || dy) event = dy < 0 || (k == '\t' && (keyboard.modifiers & ZUI_KEY_SHIFT)) ? ZUI_FORM_PREV : ZUI_FORM_NEXT;
+    else if (k == KB_DELETE || (k == 'u' && (keyboard.modifiers & ZUI_KEY_CTRL))) event = ZUI_FORM_CLEAR;
     else if (k == '\b') event = ZUI_FORM_BACKSPACE;
     else {
-      if (ctrl) return;
+      if (keyboard.modifiers & ZUI_KEY_CTRL) return;
       event = ZUI_FORM_TYPE;
-      if (k >= 'a' && k <= 'z' && (!!shift != caps_lock)) k -= 'a' - 'A';
-      else if (shift && k == ';') k = ':';
-      else if (shift && k == '-') k = '_';
+      k = zui_keyboard_text(&keyboard, k);
     }
     result = zui_form_key(&path_form, &path_state, event, k);
     if (result == ZUI_FORM_ACCEPT) path_submit = 1;
@@ -437,18 +437,18 @@ static void key(byte k) {
     modal(k, dx, dy);
     return;
   }
-  if (ctrl) {
+  if (keyboard.modifiers & ZUI_KEY_CTRL) {
     if (k == 'z') run(UNDO);
     else if (k == 'y') run(REDO);
     else if (k == 'c') run(COPY);
     else if (k == 'v') run(PASTE);
     return;
   }
-  if (k == KB_INSERT || k == 'd' || (shift && k == KB_DELETE)) {
+  if (k == KB_INSERT || k == 'd' || ((keyboard.modifiers & ZUI_KEY_SHIFT) && k == KB_DELETE)) {
     run(k == KB_INSERT ? INSERT_TILE : k == 'd' ? DUPLICATE : REMOVE_TILE);
     return;
   }
-  if (shift && dx && !focus) {
+  if ((keyboard.modifiers & ZUI_KEY_SHIFT) && dx && !focus) {
     run(dx < 0 ? MOVE_LEFT : MOVE_RIGHT);
     return;
   }
@@ -657,7 +657,7 @@ static void flush_paths(byte input) {
   if (input) quiet = 0;
   else if (blank && !was_blank) ++quiet;
   was_blank = blank;
-  if (quiet < (shift ? 4 : 2)) return;
+  if (quiet < ((keyboard.modifiers & ZUI_KEY_SHIFT) ? 4 : 2)) return;
   byte show = mouse.visible;
   zui_mouse_hide(&mouse);
   if (path_submit) {
@@ -681,7 +681,7 @@ static void flush_paths(byte input) {
 }
 
 void poll(void) {
-  static byte release, last, changed_mode;
+  static byte last, changed_mode;
   byte keys[64], input = 0;
   word n;
   do {
@@ -689,35 +689,18 @@ void poll(void) {
     if (read(DEV_STDIN, keys, &n)) break;
     if (n) input = 1;
     for (byte i = 0; i < n && running; i++) {
-      byte k = keys[i];
-      if (k == KB_RELEASED) {
-        release = 1;
-        continue;
-      }
-      if (k == KB_NUMPAD_ENTER) k = '\n';
-      if (k == KB_LEFT_CTRL || k == KB_RIGHT_CTRL)
-        ctrl = !release;
-      else if (k == KB_LEFT_SHIFT || k == KB_RIGHT_SHIFT) {
-        byte mask = k == KB_LEFT_SHIFT ? 1 : 2;
-        if (release) shift &= ~mask; else shift |= mask;
-      } else if (k == KB_CAPS_LOCK) {
-        if (!release && !caps_down) caps_lock ^= 1;
-        caps_down = !release;
-      } else if (release) {
+      byte k = zui_keyboard_feed(&keyboard, keys[i]);
+      if (!k) continue;
+      if (keyboard.released) {
         if (k == last) last = 0;
         if (k == ' ' || k == '\b') held = stroke = 0;
       } else if (k != last || (!changed_mode && ((mode != PATH_INPUT && k != '\n') || k == '\b'))) {
         byte before = mode;
         last = k;
         zui_mouse_hide(&mouse);
-        if (mode == PATH_INPUT) {
-          if (k == KB_NUMPAD_DOT) k = '.';
-          else if (k >= KB_NUMPAD_0 && k <= KB_NUMPAD_9) k = '0' + k - KB_NUMPAD_0;
-        }
         key(k);
         changed_mode = mode != before;
       }
-      release = 0;
     }
   } while (n && running && mode == PATH_INPUT);
   flush_paths(input);
